@@ -1,138 +1,120 @@
-const TurndownService = require('turndown');
-const tables = require('turndown-plugin-gfm').tables;
-const ts = new TurndownService({
-    'hr': '___________',
-    'preformattedCode': true,
-    'headingStyle': 'atx',
-    'bulletListMarker': '-',
-    'codeBlockStyle': 'fenced'
- });
-ts.use(tables);
+import { fetchConversation, parseConversation } from './src/conversation.js';
+import { mountedTurns, mountedSvgFigures } from './src/dom.js';
+import { renderMarkdown } from './src/markdown.js';
 
-const extractLatex = (node) => {
-    if (!node || !node.querySelector) return '';
-    let annotation = node.querySelector('annotation[encoding="application/x-tex"]');
-    if (!annotation) annotation = node.querySelector('annotation');
-    if (annotation && annotation.textContent) return annotation.textContent.trim();
-    if (typeof node.getAttribute === 'function') {
-        const dataLatex = node.getAttribute('data-latex') || node.getAttribute('data-tex');
-        if (dataLatex) return dataLatex.trim();
-        const aria = node.getAttribute('aria-label');
-        if (aria) return aria.trim();
-    }
-    return node.textContent ? node.textContent.trim() : '';
-};
-
-const renameTag = (node, tagName) => {
-    if (!node || !node.parentNode) return;
-    const replacement = node.ownerDocument.createElement(tagName);
-    Array.from(node.attributes).forEach((attr) => replacement.setAttribute(attr.name, attr.value));
-    while (node.firstChild) replacement.appendChild(node.firstChild);
-    node.parentNode.replaceChild(replacement, node);
-};
-
-ts.addRule('math', {
-    filter: function (node) {
-        if (!node || node.nodeType !== 1 || !node.classList) return false;
-        if (node.closest && node.closest('pre,code')) return false;
-        if (node.classList.contains('katex-display')) return true;
-        if (node.classList.contains('katex')) {
-            if (node.closest && node.closest('.katex-display')) return false;
-            return true;
-        }
-        return false;
-    },
-    replacement: function (content, node) {
-        const latex = extractLatex(node);
-        if (!latex) return '';
-        if (node.classList && node.classList.contains('katex-display')) {
-            return `\n\n$$\n${latex}\n$$\n\n`;
-        }
-        return `$${latex}$`;
-    }
-});
-
-// Clone to not modify the actual `document.body` in the code that follows
-const body = document.body.cloneNode(true);
-
-// Remove code box headers
-body.querySelectorAll('pre .text-xs').forEach(n => n.parentNode?.removeChild(n));
-
-// Remove prompt/response numbers
-body.querySelectorAll('div .text-xs.gap-1').forEach(n => n.parentNode?.removeChild(n));
-
-// Remove footer
-body.querySelector('#thread-bottom-container')?.remove()
-
-// properly format code blocks
-body.querySelectorAll('.text-message pre').forEach((n) => {
-  const code = n.querySelector('code');
-  if (code) {
-    n.innerHTML = code.outerHTML;
-    return;
-  }
-
-  // New ChatGPT code blocks may render via CodeMirror markup without a <code> node.
-  const cmContent = n.querySelector('.cm-content');
-  const text = cmContent?.innerText ?? n.innerText ?? '';
-  const replacement = n.ownerDocument.createElement('code');
-  replacement.textContent = text;
-  n.replaceChildren(replacement);
-});
-
-// Ensure chat headings don't outrank PROMPT/RESPONSE headings in the TOC:
-// demote any message-level H1 to H2 before converting to Markdown.
-body.querySelectorAll('.text-message h1').forEach((n) => renameTag(n, 'h2'));
-
-// Iterate through main text containers and create text to export
-let text = `# ${document.title}\n\n`;
-body.querySelectorAll('.text-message').forEach((n, i) => {
-    const num = Math.trunc(i / 2) + 1;
-    const prose = n.querySelector('.prose');
-    if (prose) {
-        // Only convert response markup to markdown
-        text += `# RESPONSE ${num}\n\n${ts.turndown(prose.innerHTML)}\n\n`;
-    } else {
-        // Convert prompt HTML to markdown to preserve code fences/math
-        // Original (kept for easy revert):
-        // text += `# PROMPT ${num}\n\n${n.querySelector('div').innerText}\n\n`;
-        const prompt = n.querySelector('.whitespace-pre-wrap') || n.querySelector('div');
-        const promptHtml = prompt ? prompt.innerHTML : n.innerHTML;
-        text += `# PROMPT ${num}\n\n${ts.turndown(promptHtml)}\n\n`;
-    }
-});
-
-const downloadMarkdown = () => {
-    const a = document.createElement('a');
-    a.download = `${document.title}.md`;
-    a.href = URL.createObjectURL(new Blob([text]));
-    a.style.display = 'none';
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-};
-
-const copyMarkdownToClipboard = () => {
-    if (!navigator.clipboard?.writeText) {
-        return Promise.reject(new Error('Clipboard API not available'));
-    }
-    return navigator.clipboard.writeText(text);
-};
-
-const copyToClipboard = confirm(
-    'Export Markdown\n\nOK: copy to clipboard\nCancel: download .md file'
-);
-
-if (copyToClipboard) {
-    copyMarkdownToClipboard()
-        .then(() => {
-            alert('Copied Markdown to clipboard.');
-        })
-        .catch((err) => {
-            console.error(err);
-            downloadMarkdown();
-            alert('Clipboard copy failed. Downloaded a .md file instead.');
-        });
+// A second click reopens the existing controls instead of starting competing exports.
+const panelId = 'gpt2md-export';
+const existing = document.getElementById(panelId);
+if (existing) existing.shadowRoot?.querySelector('button')?.focus();
+else if (!['chatgpt.com', 'chat.openai.com'].includes(location.hostname)) {
+    alert('Open a conversation on chatgpt.com, then click the Markdown export bookmark.');
 } else {
-    downloadMarkdown();
+    startExport();
+}
+
+function startExport() {
+    const originalUrl = location.href;
+    const controller = new AbortController();
+    const host = document.createElement('div');
+    host.id = panelId;
+    const shadow = host.attachShadow({ mode: 'open' });
+    shadow.innerHTML = `<style>
+        :host { all: initial; position: fixed; right: 20px; bottom: 20px; z-index: 2147483647; color-scheme: light; }
+        section { box-sizing: border-box; width: min(390px, calc(100vw - 40px)); max-height: calc(100vh - 40px); overflow: auto; padding: 20px; border: 1px solid #bbb;
+            border-radius: 12px; background: #fff; color: #17211d; box-shadow: 0 6px 30px #0003; font: 14px/1.5 system-ui, sans-serif; }
+        h2 { margin: 0 0 10px; font-size: 18px; } p { margin: 10px 0; white-space: pre-line; }
+        .actions { display: flex; gap: 8px; flex-wrap: wrap; } button { font: inherit; cursor: pointer; padding: 7px 11px;
+            border: 1px solid #aaa; border-radius: 6px; background: #f3f5f4; color: #17211d; } button:focus-visible { outline: 2px solid #087a56; }
+        button:disabled { opacity: .5; cursor: wait; } .close { float: right; }
+        textarea { box-sizing: border-box; width: 100%; height: 140px; font: 12px/1.4 monospace; margin: 10px 0; }
+    </style><section role="dialog" aria-label="Export Markdown">
+        <button class="close" type="button" aria-label="Close export">Close</button>
+        <h2>Export Markdown</h2><p role="status" aria-live="polite"></p><div class="actions"></div>
+    </section>`;
+    document.body.appendChild(host);
+    const status = shadow.querySelector('[role="status"]');
+    const actions = shadow.querySelector('.actions');
+    const close = shadow.querySelector('.close');
+    const previousFocus = document.activeElement;
+    const dispose = () => { controller.abort(); host.remove(); previousFocus?.focus(); };
+    close.addEventListener('click', dispose);
+    shadow.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') { event.stopPropagation(); dispose(); }
+    });
+    close.focus();
+    const button = (name, handler) => {
+        const element = document.createElement('button');
+        element.type = 'button';
+        element.textContent = name;
+        element.addEventListener('click', handler);
+        actions.appendChild(element);
+        return element;
+    };
+    const showError = (error) => {
+        if (controller.signal.aborted) return;
+        actions.replaceChildren();
+        status.textContent = `Export failed.\n\n${error.message || 'The saved conversation could not be read.'}\n\nClose this panel and try again.`;
+    };
+    const checkPage = () => {
+        controller.signal.throwIfAborted();
+        if (location.href !== originalUrl) throw new Error('The conversation changed. Close this panel and run the bookmarklet again.');
+    };
+    const ready = (conversation) => {
+        checkPage();
+        if (!conversation.messages.length) throw new Error('No conversation messages were found. Open a chat and try again.');
+        const markdown = renderMarkdown(conversation);
+        const count = `${conversation.messages.length} message${conversation.messages.length === 1 ? '' : 's'}`;
+        status.textContent = `${count} ready.`;
+        actions.replaceChildren();
+        button('Copy Markdown', async () => {
+            try {
+                await navigator.clipboard.writeText(markdown);
+                status.textContent = `Copied ${count} to clipboard.`;
+            } catch {
+                status.textContent = `Clipboard access was blocked. Download the file or copy the text below.\n${count} ready.`;
+                let textarea = shadow.querySelector('textarea');
+                if (!textarea) {
+                    textarea = document.createElement('textarea');
+                    textarea.readOnly = true;
+                    textarea.setAttribute('aria-label', 'Exported Markdown');
+                    actions.before(textarea);
+                }
+                textarea.value = markdown;
+                textarea.focus();
+                textarea.select();
+            }
+        });
+        button('Download .md', () => {
+            const anchor = document.createElement('a');
+            const filename = (conversation.title || document.title || 'ChatGPT conversation')
+                .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').replace(/[. ]+$/g, '').slice(0, 160) || 'ChatGPT conversation';
+            anchor.download = `${filename}.md`;
+            const blobUrl = URL.createObjectURL(new Blob([markdown], { type: 'text/markdown;charset=utf-8' }));
+            anchor.href = blobUrl;
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 30000);
+            status.textContent = `Download started: ${count}.`;
+        });
+    };
+    if (document.querySelector('[data-testid="stop-button"],button[aria-label="Stop generating"]')) {
+        status.textContent = 'Wait for ChatGPT to finish responding, then close this panel and run the bookmarklet again.';
+        return;
+    }
+    status.textContent = 'Reading the saved conversation…';
+    // Read IDs from the current visible workspace, never React internals or hidden chats.
+    const turns = mountedTurns(document);
+    const visibleIds = turns.map((turn) => turn.id).filter(Boolean);
+    const renderedSvgs = mountedSvgFigures(turns);
+    fetchConversation(originalUrl, { signal: controller.signal })
+        .then((data) => {
+            checkPage();
+            // Figures can finish rendering while the saved conversation is being fetched.
+            for (const [id, figures] of mountedSvgFigures(mountedTurns(document))) {
+                renderedSvgs.set(id, [...(renderedSvgs.get(id) || []), ...figures]);
+            }
+            ready(parseConversation(data, { visibleIds, url: originalUrl, renderedSvgs }));
+        })
+        .catch(showError);
 }

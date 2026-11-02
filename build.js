@@ -15,6 +15,6 @@ await esbuild.build({
   outfile,
   plugins: [bookmarkletPlugin],
   sourcemap: false,
-  target: ['chrome58', 'firefox57', 'safari11', 'edge16'],
+  target: ['es2022'],
   write: false,
 })

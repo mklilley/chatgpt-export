@@ -3,7 +3,8 @@
   "version": "2.0.0",
   "main": "gpt2md.js",
   "scripts": {
-    "build": "./build.js"
+    "build": "./build.js",
+    "test": "node --test test/*.test.js"
   },
   "type": "module",
   "homepage": "https://geeksta.net/tools/chatgpt-to-markdown/",
@@ -12,8 +13,9 @@
   "description": "A browser bookmarklet for exporting conversations with ChatGPT as markdown files.",
   "dependencies": {
     "esbuild": "^0.25.0",
-    "esbuild-plugin-bookmarklet": "^1.0.0",
-    "turndown": "^7.2.0",
-    "turndown-plugin-gfm": "^1.0.2"
+    "esbuild-plugin-bookmarklet": "^1.0.0"
+  },
+  "devDependencies": {
+    "@mixmark-io/domino": "^2.2.0"
   }
 }

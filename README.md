@@ -1,50 +1,59 @@
-# ChatGPT Export Browser Bookmarklet (Fork)
+# ChatGPT Export Browser Bookmarklet
 
-The ChatGPT Export bookmarklet is a convenient tool that allows you to effortlessly export conversations with ChatGPT as markdown files. With this bookmarklet, you can capture and save your ChatGPT conversations in a readable format for easy reference and sharing.
+Export a ChatGPT conversation to Markdown using a browser bookmark. No extension, account setup, external service or runtime downloads are needed.
 
-This repository is a fork of the original project by Ramiro Gómez. The original work is here for credit and historical context: https://github.com/yaph/chatgpt-export (upstream). This fork modifies the export behavior and build output to match my workflow.
+Originally forked from [Ramiro Gómez’s ChatGPT Export](https://github.com/yaph/chatgpt-export). The exporter has since been substantially rewritten for long conversations and richer ChatGPT responses.
 
-## Installation
+## Install or update
 
-This fork doesn't use the upstream bookmarklet page. Use the prebuilt file in this repo or build it locally (instructions below).
+1. Open [`dist/gpt2md.bookmarklet.js`](dist/gpt2md.bookmarklet.js). On GitHub, click **Raw**.
+2. Copy the **entire file**, starting with `javascript:`.
+3. Create a browser bookmark, or edit your existing export bookmark, and paste the contents into its **URL / address** field.
+4. Open a conversation on **chatgpt.com**, wait for the reply to finish, then click the bookmark.
+5. In the export panel, choose **Copy Markdown** or **Download .md**.
 
-## Prebuilt bookmarklet
+Use a current desktop browser with JavaScript bookmarks enabled. The older `chat.openai.com` hostname is also recognised. If your browser removes the `javascript:` prefix when pasting, type that prefix back into the bookmark’s URL field.
 
-The repo includes a prebuilt bookmarklet at `dist/gpt2md.bookmarklet.js` so you can copy it without building locally. Open the file on GitHub, click the **Raw** button, and copy the contents into a new bookmark's URL field.
+The prebuilt bookmarklet is self-contained. Node.js and npm are needed only to change or rebuild it.
 
-## Local install & build
+## Long conversations
 
-Prerequisites: Node.js (LTS) and npm.
+Export the entire thread, even when older messages haven’t loaded in the browser window. **No scrolling to the top is needed.**
 
-1. Clone the repo and install dependencies:
-   - `npm install`
-2. Build the bookmarklet bundle:
-   - `npm run build`
+## Rich content
 
-The build step bundles `gpt2md.js` and writes the bookmarklet output to `dist/gpt2md.bookmarklet.js`. Copy the contents of that file into a new browser bookmark URL (or replace the URL of an existing bookmarklet) to run it.
+| Content | Markdown output |
+| --- | --- |
+| Normal replies | Original Markdown where available, including lists, links, tables and code fences |
+| Code | Fenced code blocks; embedded backticks do not break the outer fence |
+| Maths | Inline `$...$` and display `$$` delimiters, with one empty line before and after display maths; code examples remain untouched |
+| Rendered SVG figures | Inline SVG markup; genuine SVG code examples keep their code fences |
+| New structured replies | Their supplied Markdown fallback, with supported layout markup removed |
+| Source citations | Links when source metadata is available; labelled placeholders otherwise |
+| Charts with structured data | A Markdown data table; other supported chart payloads become fenced source data |
+| Images, audio, video and attachments | Labels or existing links; media files are not downloaded or embedded |
+| Canvas documents | A reference to the Canvas event; export the current document from Canvas separately |
+| Other interactive elements | Available text and labelled placeholders; behaviour cannot be preserved in Markdown |
 
-## How it works
+The exported Markdown includes notes at the top about any content that could not be fully rendered.
 
-When the bookmarklet is clicked on a ChatGPT conversation page:
+## Output format
 
-- The page `document.body` is cloned so the live page isn't modified.
-- Unwanted UI elements are removed from the clone (headers around code blocks, prompt/response numbering, footer).
-- Prompt and response content is converted from HTML to Markdown using Turndown (with GFM table support), preserving code blocks.
-- KaTeX math is converted to Markdown-friendly delimiters:
-  - Inline math uses `$...$`
-  - Display math uses `$$` on their own lines, with blank lines before and after
-- You will be prompted to either:
-  - Copy the Markdown to the clipboard, or
-  - Download a `.md` file named using `document.title` (fallback if clipboard copy fails).
+- The document starts with `# <conversation title>` and a link to the original conversation.
+- Messages are labelled `# PROMPT n` and `# RESPONSE n`.
 
-### Output format
+## Privacy
 
-- The document starts with `# <conversation title>`.
-- Each message is wrapped in a top-level heading:
-  - `# PROMPT n`
-  - `# RESPONSE n`
-- To keep the table of contents stable, any message-level H1 headings are demoted to H2 before conversion (so in-message `#` becomes `##`).
+The bookmarklet uses your existing ChatGPT session. Your conversation is exported locally and is not sent to a third-party service.
 
-### Formatting choices
+## Local development
 
-This fork currently emits ATX headings (`#`) and uses `-` for list bullets. You can tweak the output by changing the Turndown options in `gpt2md.js`.
+Use Node.js 22 or newer and npm:
+
+```sh
+npm ci
+npm run build
+npm test
+```
+
+Rebuild before testing after source changes. To install your changes, replace your bookmark’s URL with the contents of `dist/gpt2md.bookmarklet.js`.
