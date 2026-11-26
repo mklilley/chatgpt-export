@@ -187,16 +187,16 @@ export function parseConversation(data, { visibleIds = [], url = '', renderedSvg
     return { title: data.title, messages, url, warnings: [...warnings] };
 }
 
-export async function fetchConversation(url, { fetchImpl = fetch, signal, timeout = 15000 } = {}) {
+export async function fetchConversation(url, { fetchImpl = fetch, signal, timeout } = {}) {
     const id = conversationId(url);
     if (!id) throw new Error('This page has no saved conversation ID.');
     const origin = new URL(url).origin;
-    const request = async (path, headers = {}) => {
+    const request = async (path, timeoutMs, headers = {}) => {
         const controller = new AbortController();
         const abort = () => controller.abort();
         signal?.throwIfAborted();
         signal?.addEventListener('abort', abort, { once: true });
-        const timer = setTimeout(abort, timeout);
+        const timer = setTimeout(abort, timeoutMs);
         try {
             const response = await fetchImpl(`${origin}${path}`, {
                 headers, credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: controller.signal,
@@ -213,7 +213,9 @@ export async function fetchConversation(url, { fetchImpl = fetch, signal, timeou
         }
     };
     // Token stays in memory and is sent only to the same ChatGPT origin. Never log it.
-    const session = await request('/api/auth/session');
+    const session = await request('/api/auth/session', timeout ?? 15_000);
     if (!session.accessToken) throw new Error('ChatGPT did not provide a signed-in session.');
-    return request(`/backend-api/conversation/${encodeURIComponent(id)}`, { Authorization: `Bearer ${session.accessToken}` });
+    return request(`/backend-api/conversation/${encodeURIComponent(id)}`, timeout ?? 60_000, {
+        Authorization: `Bearer ${session.accessToken}`,
+    });
 }

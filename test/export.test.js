@@ -217,6 +217,7 @@ async function runBookmarklet({ apiAvailable = true, clipboardAvailable = true, 
     const copied = [];
     const downloads = [];
     const blobs = [];
+    const timerDelays = [];
     window.Element.prototype.attachShadow = function () {
         const root = window.document.createElement('div');
         Object.defineProperty(this, 'shadowRoot', { value: root });
@@ -243,7 +244,12 @@ async function runBookmarklet({ apiAvailable = true, clipboardAvailable = true, 
         static createObjectURL(blob) { blobs.push(blob); return 'blob:test-export'; }
         static revokeObjectURL() {}
     };
-    window.setTimeout = (callback, delay) => { const timer = setTimeout(callback, delay); timer.unref(); return timer; };
+    window.setTimeout = (callback, delay) => {
+        timerDelays.push(delay);
+        const timer = setTimeout(callback, delay);
+        timer.unref();
+        return timer;
+    };
     window.clearTimeout = clearTimeout;
     window.fetch = async (url) => {
         if (!apiAvailable) return { ok: false, status: 403 };
@@ -262,11 +268,12 @@ async function runBookmarklet({ apiAvailable = true, clipboardAvailable = true, 
         element.click();
         await new Promise((resolve) => setImmediate(resolve));
     };
-    return { window, root, host, code, context, copied, downloads, blobs, click };
+    return { window, root, host, code, context, copied, downloads, blobs, timerDelays, click };
 }
 
 test('built bookmarklet opens controls, copies/downloads Markdown and avoids duplicate panels', async () => {
     const app = await runBookmarklet();
+    assert.deepEqual(app.timerDelays, [15_000, 60_000]);
     assert.match(app.root.querySelector('[role="status"]').textContent, /2 messages ready/);
     await app.click('Copy Markdown');
     assert.match(app.copied[0], /# PROMPT 1\n\nQuestion/);
